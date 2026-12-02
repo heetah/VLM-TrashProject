@@ -1,0 +1,4 @@
+* @heetah
+/.github/ @heetah
+/scripts/check_pr_policy.py @heetah
+/scripts/configure_github.py @heetah

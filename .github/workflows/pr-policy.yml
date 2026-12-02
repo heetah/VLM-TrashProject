@@ -1,0 +1,19 @@
+name: Trusted PR policy
+on:
+  pull_request_target:
+    branches: [main, develop/Phase-01]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  branch-policy:
+    name: branch-policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # Only trusted BASE code is checked out. No PR head, dependencies, caches or secrets.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - run: python scripts/check_pr_policy.py

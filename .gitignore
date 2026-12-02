@@ -221,3 +221,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Local VLM research assets
+models/
+data/
+artifacts/
+outputs/
+.cache/
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.engine
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.sqlite3
+.env
+.env.*
+!.env.example
