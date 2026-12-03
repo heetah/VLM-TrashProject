@@ -14,6 +14,10 @@ jobs:
       # Only trusted BASE code is checked out. No PR head, dependencies, caches or secrets.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
           persist-credentials: false
+      - name: Verify trusted base commit
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.base.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - run: python scripts/check_pr_policy.py

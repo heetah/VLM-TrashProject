@@ -29,6 +29,10 @@ main 與 develop/Phase-01 均已透過 administration API 套用並讀回 bootst
 包含管理員，禁止 force push 與刪除。遠端 CI／合併與最終 enforced 階段以 PR 紀錄為準。
 完成導入後可執行 `python scripts/configure_github.py --stage enforced --verify` 讀回驗證。
 
+本 repository 使用 SHA-256 Git object format（64 字元 commit ID）。固定的 checkout v4
+無法將該 ID 當 commit 抓取，已改成明確 ref，再核對 checkout HEAD 與事件 commit ID。
+可信政策仍只抓取受保護 base，若 base 在排程期間移動則檢查失敗，需重新執行事件。
+
 ## 尚未完成的驗證
 
 - 未下載模型權重；沒有宣稱 GPU 推論、模型正確率、延遲或記憶體預算已驗證。
