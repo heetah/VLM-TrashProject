@@ -69,3 +69,20 @@ conversation resolution、admin enforcement、禁止 force push 與刪除。
 來源：[Protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)、
 [Protection API](https://docs.github.com/en/rest/branches/branch-protection)、
 [pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)。
+
+## 已啟用狀態（2026-12-03）
+
+foundation 已經 PR #1 → develop、PR #2 → main。兩分支均已升級 enforced，
+管理 API 讀回驗證成功。往後直接使用日常 topic → develop → main PR 流程，
+無須重做 bootstrap 或降低保護。Git 更新採 fast-forward only、fetch 自動 prune，
+預設 push 只推目前同名分支。
+
+GitHub 自 2026-12-02 對受影響公開 repo 預設封鎖 pull_request_target。
+已設定 active Actions event policy，只對 `.github/workflows/pr-policy.yml` 允許此事件；
+沒有放行其他 workflow。管理腳本 enforced apply／verify 會建立或讀回驗證此限定政策，
+若同名政策內容不同則拒絕覆寫，要求先檢查。
+參考：[官方事件政策說明](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)。
+
+每次 main 發布產生 merge commit 後，下次發布前須在新的 chores topic branch
+合併 origin/main，透過 topic → develop PR 同步共同歷史，再發布 develop → main。
+這能滿足 strict up-to-date 檢查，且不需要直接更新 develop、force push 或略過保護。
