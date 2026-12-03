@@ -5,7 +5,7 @@
 ## 本機已驗證
 
 - Python 3.11.16 獨立 `.venv`，CPU 測試不依賴 Torch 或模型權重。
-- 32 個 pytest 測試：資料契約、拒絕虛構證據／車牌、PR 來源、管理員保護設定、
+- 33 個 pytest 測試：資料契約、拒絕虛構證據／車牌、PR 來源、管理員保護設定、
   真正的合成 MP4 編解碼、variable frame interval PTS、hash 修改偵測、輸出覆寫拒絕。
 - Ruff lint 與 format 檢查。
 - wheel／sdist 建置、CLI doctor、下載計畫預覽、pip check。

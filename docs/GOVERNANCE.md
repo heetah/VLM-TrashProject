@@ -82,3 +82,7 @@ GitHub 自 2026-12-02 對受影響公開 repo 預設封鎖 pull_request_target�
 沒有放行其他 workflow。管理腳本 enforced apply／verify 會建立或讀回驗證此限定政策，
 若同名政策內容不同則拒絕覆寫，要求先檢查。
 參考：[官方事件政策說明](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)。
+
+每次 main 發布產生 merge commit 後，下次發布前須在新的 chores topic branch
+合併 origin/main，透過 topic → develop PR 同步共同歷史，再發布 develop → main。
+這能滿足 strict up-to-date 檢查，且不需要直接更新 develop、force push 或略過保護。
