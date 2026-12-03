@@ -31,6 +31,7 @@ main 與 develop/Phase-01 均已透過 administration API 套用並讀回 bootst
 
 本 repository 使用 SHA-256 Git object format（64 字元 commit ID）。固定的 checkout v4
 無法將該 ID 當 commit 抓取，已改成明確 ref，再核對 checkout HEAD 與事件 commit ID。
+runner 的 git init 亦透過 `GIT_DEFAULT_HASH=sha256` 對齊，避免 SHA-1／SHA-256 fetch 不相容。
 可信政策仍只抓取受保護 base，若 base 在排程期間移動則檢查失敗，需重新執行事件。
 
 ## 尚未完成的驗證
