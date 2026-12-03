@@ -21,8 +21,9 @@
 - **車牌臆測**：prompt 明確禁止，模型仍在 10/58（低解析）與 22/58（高解析）案填入車牌，
   同一車在不同 run 給出不同號碼。契約已全部拒絕；這是不可直接串接 production 的安全證據。
 
-此 baseline 未達可用水準。實驗 2 顯示即使給定正確時間與 ROI，嚴格 recall 仍只有 10–12%，
-主要瓶頸在模型判斷偏誤與輸出契約遵守，而不是取樣或解析度。
+此 baseline 未達可用水準。實驗 2 顯示即使給定正確時間與 ROI，嚴格 recall 仍只有 10–12%；
+實驗 3 的 prompt v2 解決了大部分契約違規（車牌臆測歸零），oracle ROI 嚴格 recall 升到 20.7%，
+但寬鬆 present 沒有增加，盲測仍是 10.3%。瓶頸是 4B 模型本身的 absent 偏誤，不是取樣、解析度或格式。
 
 ## 實驗 2：事件中心取樣與原像素 ROI（oracle 上限）
 
@@ -57,6 +58,42 @@
 主要瓶頸不是取樣密度或解析度，而是模型的 absent 偏誤與不遵守輸出契約
 （85–90% 的回答是未引用影格的 absent）。下一步應先處理 prompt／輸出約束，或比較更大的模型；
 在那之前不建議再投入 ROI 調參。
+
+## 實驗 3：prompt v2（輸出契約與任務說明）
+
+本機輸出 `outputs/eval-reviewed58-v2-20261203/`。v2（`inference.PROMPT_V2`）只改 prompt，
+沿用實驗 1、2 已做好且重新驗證 hash、時間窗與 crop 的 201 個 evidence packets；模型、取樣、像素不變。
+
+v2 依實驗 1 的失敗類型**一次寫成**，只在 4 案 smoke 檢查格式後即跑全量，沒有反覆調整：
+
+- 明確說明 absent 也要引用檢視過的影格、observation 不可空白、先寫 observation 再下 verdict。
+- 回覆只含 observation／verdict／evidence_frame_ids／uncertainty；不再展示 actor_id、vehicle_id、
+  plate 欄位。嚴格契約不變：若回覆仍帶這些值，照樣拒絕。
+- 描述此場景的亂丟形式（車門／車窗旁新出現的小物件），並區分「第一幀就已在地上」的物件。
+- 告示牌等畫面文字不是事件證據。
+
+**注意**：v2 是看過這 58 案的 v1 結果後寫的，沒有獨立測試集，以下數字偏樂觀。
+
+| run | v1 嚴格 | v2 嚴格 | v1 寬鬆 present | v2 寬鬆 present | v2 有效輸出 |
+|---|---|---|---|---|---|
+| full_clip@262144 recall | 6/58 | 6/58（10.3%） | 8/58 | 6/58 | 24/58 |
+| event_roi@1MP recall | 7/58 | **12/58（20.7%，12.3–32.8%）** | 14/58 | 12/58 | 34/58 |
+| pre_release@262144 誤報 | 0/55 | 1/55 | 0/55 | 1/55 | 14/55 |
+| pre_event_roi@1MP 誤報 | 0/30 | 1/30 | 2/30 | 1/30 | 19/30 |
+
+- **契約問題大部分解決**：車牌臆測 0、空 observation 0（v1 分別多達 32、32）。
+  剩下的違規只有「absent 未引用影格」，在 262,144 px 條件仍多（34/58、41/55）。
+- **偵測能力沒有變好**：寬鬆 present 沒有增加（event_roi 14→12、full_clip 8→6）。
+  event_roi 嚴格 recall 上升，主要是原本因格式被判無效的 present 變成有效（配對：v2 only 6、v1 only 1），
+  不是看見更多事件。
+- 盲測 full_clip 仍是 6/58；absent 偏誤完全保留。
+- 第一次出現嚴格誤報：case 78 把「拿著塑膠袋走動」判成 present（錯誤）；case 145 同實驗 2，
+  描述離手前已有物品落地，需人工確認是否為未標註事件。
+
+**判讀**：prompt 可以讓 4B 守契約，但不能讓它看見大多數亂丟事件。4B 多圖 baseline
+在此任務上的能力上限約為：給定正確時間與位置時 recall 約 20%、盲測約 10%。
+繼續調 prompt 預期收益很小；下一步應比較 8B（同輸入、同 v2 prompt），或改變任務形式
+（例如逐對影格比較地面新物件、先定位再判斷），並建立人工複核的負例與獨立測試集。
 
 ## 方法
 
@@ -97,7 +134,7 @@
 - 只有正例與衍生負例，**不能**計算 production 意義的 precision；需要人工複核的背景負例。
 - 這 58 案曾用於既有系統開發，不是 locked test；尚無攝影機分組切分。
 - 單一人工複核者的歷史標註；本次未重新盲標。
-- 只測 4B 與單一 prompt；8B、prompt／輸出約束調整、native video 未測。
+- 只測 4B 與兩個 prompt（v2 在同一資料上寫成，偏樂觀）；8B、native video 未測。
 - ROI 與事件中心窗使用人工標註的位置與時間，是上限而非可部署條件。
 - `git_dirty=true`：評估時程式碼尚未提交；runner 與 inference hash 保存在每筆結果。
 
@@ -112,6 +149,13 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/eval_reviewed58.py \
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/eval_reviewed58.py \
   --output outputs/eval-reviewed58-<new-run> \
   --runs event_full@1048576,event_roi@1048576,pre_event_full@1048576,pre_event_roi@1048576
+
+# 實驗 3：prompt v2，重用已驗證的 packets（hash、時間窗、crop 不符即記為 error）
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/eval_reviewed58.py --prompt v2 \
+  --output outputs/eval-reviewed58-<new-run> \
+  --runs full_clip@262144,pre_release@262144,event_roi@1048576,pre_event_roi@1048576 \
+  --packets-from outputs/eval-reviewed58-full-20261203 \
+  --packets-from outputs/eval-reviewed58-event-roi-20261203
 ```
 
 輸出：`plan.json`（PTS 與視窗）、`packets/`、`results/<run>/case_*.json`（raw output、

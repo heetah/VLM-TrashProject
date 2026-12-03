@@ -70,7 +70,8 @@ def markdown(summary: dict, manifest: dict) -> str:
         "",
         f"- model: `{manifest['model']['repo_id']}` @ `{manifest['model']['revision']}`",
         f"- git: `{manifest['git_commit']}` dirty={manifest['git_dirty']}",
-        f"- frames per window: {manifest['frames']}; prompt sha256 `{manifest['prompt_sha256']}`",
+        f"- frames per window: {manifest['frames']}; prompt {manifest['prompt_version']} "
+        f"sha256 `{manifest['prompt_sha256']}`",
         f"- temporal tolerance: ±{summary['temporal_tolerance_sec']} s",
         "",
         "Strict verdicts (schema-valid reviews only):",
@@ -106,6 +107,36 @@ def markdown(summary: dict, manifest: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def find_packet(sources: list[Path], case: dict, window: dict) -> Path | None:
+    for source in sources:
+        path = source / "packets" / window["condition"] / f"case_{case['case_id']}" / "packet.json"
+        if path.exists():
+            return path.resolve()
+    return None
+
+
+def verify_reused(path: Path, case: dict, window: dict, frames: int):
+    """A reused packet must be the same evidence the planner would have produced now."""
+    packet = load_packet(path, verify_media=True)
+    crop = window.get("crop")
+    packet_crop = packet.crop
+    expected = (
+        packet.case_id == f"{case['case_id']}:{window['condition']}",
+        abs(packet.start_sec - window["start_sec"]) < 1e-9,
+        abs(packet.end_sec - window["end_sec"]) < 1e-9,
+        len(packet.frames) <= frames,
+        (packet_crop is None and crop is None)
+        or (
+            packet_crop is not None
+            and crop is not None
+            and (packet_crop.x1, packet_crop.y1, packet_crop.x2, packet_crop.y2) == tuple(crop)
+        ),
+        packet.source_sha256 == sha256(case["video"]),
+    )
+    if not all(expected):
+        raise ValueError(f"reused packet does not match planned window: {expected}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", type=Path, default=Path("data/reviewed_58/cases_58.jsonl"))
@@ -117,6 +148,15 @@ def main():
     parser.add_argument("--runs", default=DEFAULT_RUNS)
     parser.add_argument("--case-ids", help="comma-separated subset, for smoke runs only")
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--prompt", choices=("v1", "v2"), default="v1")
+    parser.add_argument(
+        "--packets-from",
+        type=Path,
+        action="append",
+        default=[],
+        help="earlier run directory whose packets/<condition>/case_<id> are reused after "
+        "hash, window and crop verification",
+    )
     args = parser.parse_args()
     runs = parse_runs(args.runs)
     root = args.output.resolve()
@@ -145,6 +185,16 @@ def main():
                 continue
             folder = root / "packets" / window["condition"] / f"case_{case['case_id']}"
             entry = {"case": case, "plan": plan, **window, "packet": folder / "packet.json"}
+            reused = find_packet(args.packets_from, case, window)
+            if reused is not None:
+                try:
+                    verify_reused(reused, case, window, args.frames)
+                    entry["packet"] = reused
+                except Exception as exc:  # noqa: BLE001 - mismatch is an error, not a fallback
+                    entry["error"] = f"reused packet rejected: {exc!r}"
+                windows.append(entry)
+                log(f"reused case {case['case_id']} {window['condition']}")
+                continue
             try:
                 prepare(
                     case["video"],
@@ -161,7 +211,9 @@ def main():
             log(f"prepared case {case['case_id']} {window['condition']}")
     write_json(root / "plan.json", {"cases": plan_rows})
 
-    from vlm_trash.inference import PROMPT
+    from vlm_trash.inference import PROMPTS
+
+    prompt = PROMPTS[args.prompt]
 
     manifest = {
         "schema_version": "1.0",
@@ -177,7 +229,15 @@ def main():
         "pre_release_margin_sec": PRE_RELEASE_MARGIN_SEC,
         "pre_release_min_sec": PRE_RELEASE_MIN_SEC,
         "model": MODELS[args.model],
-        "prompt_sha256": hashlib.sha256(PROMPT.encode()).hexdigest(),
+        "prompt_version": args.prompt,
+        "prompt": prompt,
+        "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+        "packets_from": [str(p.resolve()) for p in args.packets_from],
+        "packets_reused": sum(
+            str(w.get("packet", "")).startswith(str(root)) is False
+            for w in windows
+            if "error" not in w
+        ),
         "evaluation_sha256": sha256(Path(__file__)),
     }
     if args.prepare_only:
@@ -206,7 +266,7 @@ def main():
                 started = time.perf_counter()
                 try:
                     reviewed = review_packet(
-                        processor, model, w["packet"], args.max_new_tokens, pixels
+                        processor, model, w["packet"], args.max_new_tokens, pixels, prompt
                     )
                     packet = reviewed.pop("packet")
                     record.update(reviewed, packet=packet.model_dump())
