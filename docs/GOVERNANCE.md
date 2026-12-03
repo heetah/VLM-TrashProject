@@ -69,3 +69,10 @@ conversation resolution、admin enforcement、禁止 force push 與刪除。
 來源：[Protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)、
 [Protection API](https://docs.github.com/en/rest/branches/branch-protection)、
 [pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)。
+
+## 已啟用狀態（2026-12-03）
+
+foundation 已經 PR #1 → develop、PR #2 → main。兩分支均已升級 enforced，
+管理 API 讀回驗證成功。往後直接使用日常 topic → develop → main PR 流程，
+無須重做 bootstrap 或降低保護。Git 更新採 fast-forward only、fetch 自動 prune，
+預設 push 只推目前同名分支。
