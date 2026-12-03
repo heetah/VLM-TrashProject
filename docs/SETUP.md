@@ -13,12 +13,19 @@ pytest -q
 ```
 
 本次開發測試使用 repository `.venv`（Python 3.11），沒有修改 `rtdetr`。
+GPU 環境另外使用 `.venv-gpu`，不與 CPU CI 的 `.venv` 共用套件。
 
-## GPU 候選環境
+```bash
+# 使用 Python 3.11 建立；請先確認 python --version
+python -m venv .venv-gpu
+source .venv-gpu/bin/activate
+```
+
+## GPU 已驗證環境
 
 RTX 5090 是 Blackwell。PyTorch 2.7 開始支援 Blackwell／CUDA 12.8；
 選相容驅動與官方 wheel，不只依 `nvidia-smi` 的 CUDA 顯示值判斷。
-以下是固定版本的候選組合，通過 doctor 與真實模型 smoke 後才是已驗證環境：
+以下組合已於 2026-12-03 在 RTX 5090 通過 doctor 與完整 4B 合成 smoke：
 
 ```bash
 python -m pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
@@ -28,7 +35,20 @@ vlm-trash doctor
 ```
 
 doctor 檢查 CUDA、GPU architecture、compiled arches，並執行小型 CUDA kernel。
-正式實驗另存 `pip freeze` 與驅動版本；目前固定直接依賴，尚非完整 GPU transitive lockfile。
+正式實驗另存 `pip freeze` 與驅動版本；完整套件版本快照見
+`requirements/gpu-linux-py311-cu128.txt`，只適用 Linux x86_64／Python 3.11／CUDA 12.8，
+不是跨平台或含全部 wheel hash 的 lockfile。重建可使用：
+
+```bash
+python -m pip install -r requirements/gpu-linux-py311-cu128.txt
+python -m pip install --no-deps -e .
+python -m pip check
+```
+
+本機 `.venv-gpu` 的 torch／torchgen／functorch／transformers／pip 套件目錄連至
+`~/.local/share/vlm-trashproject/gpu-python` 的 SSD 儲存，CUDA 大型函式庫保留在獨立環境。
+此配置避免 NAS 上大量套件小檔案的安裝延遲，不會使用或修改原 `rtdetr` 的 Torch。
+搬移至其他主機時請依版本快照重建環境，不要直接複製這些指向主機 SSD 的 symlink。
 第一版使用 SDPA／BF16；FlashAttention、量化與 vLLM 待正確性 baseline 後再測。
 
 來源：[PyTorch Blackwell](https://pytorch.org/blog/pytorch-2-7/)、
@@ -80,4 +100,24 @@ OOM 時降低影格數或 pixel budget，並記錄為不同實驗，不悄悄切
 既有輸出拒絕覆寫。無效 JSON／引用會保存 raw output 並 exit 2。
 `valid` 只代表格式與引用合法，語意仍需人工驗證。
 
-本版本未下載大模型，也未完成真實 GPU 推論；已驗證範圍見 [驗證紀錄](VALIDATION.md)。
+4B 固定版本的 12 個檔案已下載完成，兩個權重分檔 SHA-256 與 713 個張量索引驗證通過。
+下載報告保存在本機 `outputs/qwen4b-download-verification.json`，不提交到 Git。
+
+## 可重跑的合成 GPU smoke
+
+```bash
+# CPU-only：建立合成影片、兩張有 PTS 的影格與 manifest，不載入模型
+.venv/bin/python scripts/gpu_smoke.py --output outputs/smoke-preparation --prepare-only
+
+# GPU：須先安裝上述推論環境。每次使用新目錄，保留失敗日誌。
+.venv-gpu/bin/python scripts/gpu_smoke.py \
+  --cache-dir models/hub --output outputs/smoke-qwen4b-001
+```
+
+smoke 使用兩張影格、每張 65,536 像素預算、最多 512 個生成 tokens。
+這些是小型啟動測試的工程設定，不是正式研究的最佳參數。
+全程離線讀取固定模型，保存 `manifest.json`、`result.json`、`execution.json` 與 stdout/stderr。
+manifest 引用先前權重驗證報告，不會每次重新讀取 8.88 GB 來計算雜湊。
+`smoke_pass` 代表模型完成推論且回覆通過契約；合成圖不代表真實監視器辨識能力。
+已驗證範圍見 [驗證紀錄](VALIDATION.md)。
+完整首次實測結果與時間／顯存的解讀見 [GPU smoke 紀錄](GPU_SMOKE.md)。

@@ -5,6 +5,7 @@
 
 目前提供：依影片 PTS 抽幀、證據 SHA256、嚴格資料契約、固定模型版本下載、
 本機 Qwen3-VL 多圖推論入口、原始回答保存、CPU CI 與 GitHub 分支管理腳本。
+4B 完整 GPU 合成 smoke 已通過，實測與限制見 [GPU smoke 紀錄](docs/GPU_SMOKE.md)。
 尚未完成：真實案例 GPU 推論驗證、準確率／速度基準、native-video adapter、
 候選人物的視覺定位與歸因、production 串接。
 
