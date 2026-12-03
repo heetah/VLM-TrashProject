@@ -22,12 +22,17 @@
 
 ## 遠端執行情況
 
-2026-12-03：已改用登入的 GitHub CLI，成功推送功能分支並建立
-[foundation PR #1](https://github.com/heetah/VLM-TrashProject/pull/1)。
-main 與 develop/Phase-01 均已透過 administration API 套用並讀回 bootstrap 保護：
-要求 PR、quality / bootstrap-policy、分支 up-to-date、conversation resolution，
-包含管理員，禁止 force push 與刪除。遠端 CI／合併與最終 enforced 階段以 PR 紀錄為準。
-完成導入後可執行 `python scripts/configure_github.py --stage enforced --verify` 讀回驗證。
+2026-12-03：已使用登入的 GitHub CLI 完成遠端導入：
+
+- [PR #1](https://github.com/heetah/VLM-TrashProject/pull/1)：feature → develop，CI 通過並以 merge commit 合併。
+- [PR #2](https://github.com/heetah/VLM-TrashProject/pull/2)：同 repository develop → main，CI 通過並以 merge commit 合併。
+- 兩個整合分支皆已套用並讀回 enforced 保護：要求 PR、quality / branch-policy、
+  分支 up-to-date、conversation resolution；包含管理員，禁止 force push 與刪除。
+- `python scripts/configure_github.py --stage enforced --verify` 已對兩分支驗證成功。
+- 可信來源政策取自受保護 base；main 只允許同 repository 的 develop/Phase-01 PR。
+- 最後設定紀錄另由 chores topic PR 驗證可信 branch-policy，不直接提交整合分支。
+- Actions event policy 僅允許 `.github/workflows/pr-policy.yml` 使用 pull_request_target，
+  處理 GitHub 公開 repo 的預設事件封鎖；管理腳本一併檢查該政策。
 
 本 repository 使用 SHA-256 Git object format（64 字元 commit ID）。固定的 checkout v4
 無法將該 ID 當 commit 抓取，已改成明確 ref，再核對 checkout HEAD 與事件 commit ID。
@@ -40,8 +45,6 @@ runner 的 git init 亦透過 `GIT_DEFAULT_HASH=sha256` 對齊，避免 SHA-1／
 - `infer` 已依官方 Transformers API 建立，尚須完整 GPU smoke。
 - analysis/sidecar 自動匯入、native video、人物車輛定位／歸因與 production 串接未實作。
 - 人工標註品質、camera/video holdout 與 baseline dirty working tree 的重現性待建立。
-- bootstrap 保護已實際套用；最終 branch-policy 仍需依 GOVERNANCE.md 的首次導入順序啟用。
-- main 的可信來源政策必須透過 develop → main PR 導入，不能直接推送。
 
 ## 已知限制
 

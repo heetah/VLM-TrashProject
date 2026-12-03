@@ -1,7 +1,7 @@
 import pytest
 
 from scripts.check_pr_policy import validate
-from scripts.configure_github import protection, verify
+from scripts.configure_github import protection, trusted_event_policy, verify
 
 REPO = "heetah/VLM-TrashProject"
 
@@ -50,3 +50,12 @@ def test_protection_does_not_allow_admin_bypass():
     }
     with pytest.raises(AssertionError):
         verify({"enforce_admins": {"enabled": False}}, config)
+
+
+def test_target_event_permission_is_scoped_to_trusted_workflow():
+    policy = trusted_event_policy()
+    assert policy["conditions"]["workflow_path"] == {
+        "include": [".github/workflows/pr-policy.yml"],
+        "exclude": [],
+    }
+    assert policy["rules"][0]["parameters"]["allowed_events"] == ["pull_request_target"]

@@ -12,6 +12,41 @@ from urllib.parse import quote
 REPO = "heetah/VLM-TrashProject"
 
 
+def trusted_event_policy():
+    return {
+        "name": "Allow trusted PR branch policy only",
+        "enforcement": "active",
+        "conditions": {
+            "workflow_path": {"include": [".github/workflows/pr-policy.yml"], "exclude": []}
+        },
+        "rules": [
+            {
+                "type": "restrict_action_events",
+                "parameters": {"allowed_events": ["pull_request_target"]},
+            }
+        ],
+    }
+
+
+def ensure_trusted_event_policy(apply=False):
+    expected = trusted_event_policy()
+    endpoint = f"repos/{REPO}/actions/policies"
+    policies = api(endpoint)["policies"]
+    matched = [p for p in policies if p["name"] == expected["name"]]
+    if len(matched) > 1:
+        raise ValueError("duplicate trusted event policies; review before applying")
+    if not matched:
+        if not apply:
+            raise ValueError("trusted workflow event policy missing")
+        actual = api(endpoint, "POST", expected)
+    else:
+        actual = api(f"{endpoint}/{matched[0]['id']}")
+    for key in ("enforcement", "conditions", "rules"):
+        if actual[key] != expected[key]:
+            raise ValueError(f"trusted event policy differs: {key}; review manually")
+    print("Verified workflow-scoped pull_request_target policy")
+
+
 def protection(stage):
     return {
         "required_status_checks": {
@@ -72,6 +107,8 @@ def main():
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--verify", action="store_true")
     args = parser.parse_args()
+    if args.stage == "enforced" and (args.apply or args.verify):
+        ensure_trusted_event_policy(apply=args.apply)
     payload = protection(args.stage)
     for branch in args.branch or ["main", "develop/Phase-01"]:
         if not args.apply and not args.verify:
