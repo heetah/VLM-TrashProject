@@ -43,7 +43,9 @@ runner 的 git init 亦透過 `GIT_DEFAULT_HASH=sha256` 對齊，避免 SHA-1／
 ## 尚未完成的驗證
 
 - 4B 權重下載、兩分檔 SHA-256、713 個張量索引與完整 GPU 合成 smoke 已驗證，
-  詳見 [GPU smoke](GPU_SMOKE.md)。真實資料的模型正確率、正式延遲與記憶體預算仍未驗證。
+  詳見 [GPU smoke](GPU_SMOKE.md)。
+- 2026-12-03 已在 58 支人工複核正例上評估 4B baseline，詳見
+  [Reviewed-58 評估](EVAL_REVIEWED58.md)。人工複核負例、precision 與 locked test 仍未建立。
 - analysis/sidecar 自動匯入、native video、人物車輛定位／歸因與 production 串接未實作。
 - 人工標註品質、camera/video holdout 與 baseline dirty working tree 的重現性待建立。
 
@@ -51,7 +53,9 @@ runner 的 git init 亦透過 `GIT_DEFAULT_HASH=sha256` 對齊，避免 SHA-1／
 
 - 第一版均勻時間目標抽幀會漏掉短暫動作；16 幀與 pixel budget 是待驗證的工程設定。
 - 本地套件測試不會執行大模型。有效 JSON／合法引用不代表事件判斷正確。
-- CUDA OOM／模型載入錯誤目前由 CLI traceback 與非零 exit 表示，尚未有批次失敗台帳；
-  批次 runner 實作前，請保存 stderr，不能把失敗案例排除於評估分母。
+- 單一 packet CLI 的 CUDA OOM／載入錯誤仍以 traceback 與非零 exit 表示；
+  `scripts/eval_reviewed58.py` 會把每個失敗視窗記為 error 並保留在分母。
+- Qwen3-VL 視覺 patch embedding 以等價 linear 取代 Conv3d（Torch 2.9.1 sm_120 bf16 Conv3d
+  極慢）；bf16 捨入可能使少數輸出與原始實作不同，見評估文件。
 - GPU 套件版本快照已提供；尚非跨平台或包含完整 wheel hash 的 lockfile。
 - 原始影片與輸出含個案證據，放在 Git ignored 的本機目錄。

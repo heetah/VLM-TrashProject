@@ -1,0 +1,78 @@
+# Reviewed-58 首次真實案例評估（Qwen3-VL-4B）
+
+日期：2026-12-03；分支 `feature/reviewed58-eval`。本機輸出 `outputs/eval-reviewed58-full-20261203/`（Git ignored）。
+
+## 結論
+
+在 58 支人工複核的亂丟垃圾正例上，固定 prompt 的 4B 多圖 baseline **幾乎找不到事件**：
+
+| run | 嚴格 recall（有效 present / 58） | 寬鬆診斷 present | 輸出不合契約 |
+|---|---|---|---|
+| 全片 16 幀，262,144 px/幀 | **6/58 = 10.3%**（95% Wilson 4.8–20.8%） | 8/58 = 13.8% | 52/58 |
+| 全片 16 幀，1,048,576 px/幀 | **7/58 = 12.1%**（6.0–22.9%） | 12/58 = 20.7% | 51/58 |
+| 離手前片段（衍生負例），262,144 px | 誤報 0/55（0–6.5%） | 0/55 | 55/55 |
+
+- 模型幾乎總是回答 `absent`；誤報率低是因為它很少說 present，不代表有辨識能力。
+- 抽幀不是主要瓶頸：57/58 支的 16 張取樣中有一張落在離手 ±1 秒內，但仍然漏判。
+- 物件大小影響明顯：litter bbox 對角線 < 40 px 的 18 案，兩種解析度皆 0 命中。
+- 命中多為「人把紙箱／垃圾袋放到地上」等大型、明顯的動作；車內丟出小物件幾乎全漏。
+- 部分 present 理由不對：引用地上已存在的杯子（case 50、51「靜止、沒有看到離手」），
+  或受畫面告示牌文字影響（case 143）。present 引用影格落在離手 ±1 秒內的只有 3/6、4/7。
+- **車牌臆測**：prompt 明確禁止，模型仍在 10/58（低解析）與 22/58（高解析）案填入車牌，
+  同一車在不同 run 給出不同號碼。契約已全部拒絕；這是不可直接串接 production 的安全證據。
+
+此 baseline 未達可用水準。下一步應先改善輸入（ROI／原像素 crop、事件中心取樣）與輸出約束，
+而不是換更大的模型後重跑同一設定。
+
+## 方法
+
+- 資料：`data/reviewed_58/cases_58.jsonl`，58 支可用原片各一筆人工複核 litter 事件。
+  標註幀號視為原片 0-based 解碼順序；58 支解碼幀數皆與標註專案一致，時間取實際 PTS。
+- `full_clip`：整支原片均勻 PTS 取 16 幀，**不使用任何標註時間**（盲測條件）。
+- `pre_release`：片頭到「標註離手起點 − 0.5 秒」，至少 1 秒才建立（55/58 案）。
+  這是由同一片段衍生的負例，**沒有獨立人工複核該段無其他事件**，只能當誤報率的粗略參考。
+- prompt、schema 與 greedy 生成設定沿用 `inference.py`，未針對此資料調整。
+- 嚴格指標：只有通過 `parse_review` 的回答才算 present／absent／uncertain；
+  invalid_output 與執行錯誤保留在分母。
+- 寬鬆診斷：只讀可解析 JSON 的 verdict 欄位，同時統計違規類型。**不是有效複核**，
+  用來區分「不守契約」與「看不到事件」。主要違規是 absent 未引用影格（契約要求確定判斷需引用）。
+- 時間檢查：取樣影格或引用影格與標註離手時間差 ≤ 1 秒。
+- 信賴區間是逐案 Wilson；攝影機分組未知，案例可能相關，區間可能偏窄。
+
+## 執行成本
+
+| run | input tokens | 生成時間中位數／最大 | PyTorch 峰值 allocated |
+|---|---|---|---|
+| 262,144 px | 3,397–4,425 | 1.09 s／2.96 s | 9.4 GiB |
+| 1,048,576 px | 16,221–16,233 | 2.76 s／8.24 s | 12.4 GiB |
+
+171 個視窗 0 個執行錯誤。整體約 37 分鐘，其中大部分是在 NAS 上寫入全解析度 PNG 證據。
+
+### Conv3d 效能問題與修正
+
+第一次 smoke 每個視窗需 57 秒（高解析 235 秒）。分段計時後發現時間幾乎全在視覺編碼器的
+`Conv3d` patch embedding：Torch 2.9.1 + cuDNN 9.10 + sm_120 的 bf16 Conv3d 對 15k patches
+需約 56 秒，而等價矩陣乘法只需 0.3 ms。因 kernel 等於 stride、無 padding，兩者數學上相同。
+`load_model` 現在把它換成同權重的 linear（`config.patch_embed` 有紀錄）：
+
+- fp64 最大差 3e-15；bf16 下 7/9 個 smoke 原始輸出與 Conv3d 版逐字相同，其餘 2 個 verdict 相同。
+- 正式評估全程使用 linear 版本；smoke-1（Conv3d）結果只作等價檢查，不併入統計。
+
+## 限制
+
+- 只有正例與衍生負例，**不能**計算 production 意義的 precision；需要人工複核的背景負例。
+- 這 58 案曾用於既有系統開發，不是 locked test；尚無攝影機分組切分。
+- 單一人工複核者的歷史標註；本次未重新盲標。
+- 只測 4B、單一 prompt、16 幀均勻取樣與兩種像素預算；8B、ROI、事件中心取樣未測。
+- `git_dirty=true`：評估時程式碼尚未提交；runner 與 inference hash 保存在每筆結果。
+
+## 重跑
+
+```bash
+source .venv-gpu/bin/activate
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/eval_reviewed58.py \
+  --output outputs/eval-reviewed58-<new-run>
+```
+
+輸出：`plan.json`（PTS 與視窗）、`packets/`、`results/<run>/case_*.json`（raw output、
+prompt hash、設定、runtime）、`items.jsonl`、`summary.json`、`summary.md`、`manifest.json`。
