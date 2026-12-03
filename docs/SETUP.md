@@ -13,6 +13,13 @@ pytest -q
 ```
 
 本次開發測試使用 repository `.venv`（Python 3.11），沒有修改 `rtdetr`。
+GPU 環境另外使用 `.venv-gpu`，不與 CPU CI 的 `.venv` 共用套件。
+
+```bash
+# 使用 Python 3.11 建立；請先確認 python --version
+python -m venv .venv-gpu
+source .venv-gpu/bin/activate
+```
 
 ## GPU 候選環境
 
@@ -80,4 +87,23 @@ OOM 時降低影格數或 pixel budget，並記錄為不同實驗，不悄悄切
 既有輸出拒絕覆寫。無效 JSON／引用會保存 raw output 並 exit 2。
 `valid` 只代表格式與引用合法，語意仍需人工驗證。
 
-本版本未下載大模型，也未完成真實 GPU 推論；已驗證範圍見 [驗證紀錄](VALIDATION.md)。
+4B 固定版本的 12 個檔案已下載完成，兩個權重分檔 SHA-256 與 713 個張量索引驗證通過。
+下載報告保存在本機 `outputs/qwen4b-download-verification.json`，不提交到 Git。
+
+## 可重跑的合成 GPU smoke
+
+```bash
+# CPU-only：建立合成影片、兩張有 PTS 的影格與 manifest，不載入模型
+.venv/bin/python scripts/gpu_smoke.py --output outputs/smoke-preparation --prepare-only
+
+# GPU：須先安裝上述推論環境。每次使用新目錄，保留失敗日誌。
+.venv-gpu/bin/python scripts/gpu_smoke.py \
+  --cache-dir models/hub --output outputs/smoke-qwen4b-001
+```
+
+smoke 使用兩張影格、每張 65,536 像素預算、最多 512 個生成 tokens。
+這些是小型啟動測試的工程設定，不是正式研究的最佳參數。
+全程離線讀取固定模型，保存 `manifest.json`、`result.json`、`execution.json` 與 stdout/stderr。
+manifest 引用先前權重驗證報告，不會每次重新讀取 8.88 GB 來計算雜湊。
+`smoke_pass` 代表模型完成推論且回覆通過契約；合成圖不代表真實監視器辨識能力。
+已驗證範圍見 [驗證紀錄](VALIDATION.md)。

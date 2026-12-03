@@ -222,6 +222,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 # Local VLM research assets
+.venv-gpu/
 models/
 data/
 artifacts/
