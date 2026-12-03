@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .contracts import EvidencePacket, Frame
+from .contracts import Crop, EvidencePacket, Frame
 
 
 def sha256(path: Path) -> str:
@@ -12,7 +12,15 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def prepare(video: Path, output: Path, case_id: str, start: float, end: float, count: int):
+def prepare(
+    video: Path,
+    output: Path,
+    case_id: str,
+    start: float,
+    end: float,
+    count: int,
+    crop: tuple[int, int, int, int] | None = None,
+):
     import math
 
     import av
@@ -42,7 +50,18 @@ def prepare(video: Path, output: Path, case_id: str, start: float, end: float, c
                 continue
             if selected and timestamp <= selected[-1][0]:
                 raise ValueError("non-monotonic presentation timestamps")
-            selected.append((timestamp, frame.to_image()))
+            image = frame.to_image()
+            if crop is not None:
+                box = Crop(
+                    x1=crop[0],
+                    y1=crop[1],
+                    x2=crop[2],
+                    y2=crop[3],
+                    source_width=image.width,
+                    source_height=image.height,
+                )
+                image = image.crop(crop)
+            selected.append((timestamp, image))
             while target_index < count and targets[target_index] <= timestamp:
                 target_index += 1
             if target_index == count:
@@ -69,6 +88,7 @@ def prepare(video: Path, output: Path, case_id: str, start: float, end: float, c
         start_sec=start,
         end_sec=end,
         frames=frames,
+        crop=box if crop is not None else None,
     )
     (output / "packet.json").write_text(packet.model_dump_json(indent=2) + "\n")
     return packet

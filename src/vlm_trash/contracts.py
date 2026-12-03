@@ -16,6 +16,23 @@ class Frame(StrictModel):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class Crop(StrictModel):
+    """Original-pixel region taken from every frame; never resampled before cropping."""
+
+    x1: int = Field(ge=0)
+    y1: int = Field(ge=0)
+    x2: int = Field(gt=0)
+    y2: int = Field(gt=0)
+    source_width: int = Field(gt=0)
+    source_height: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def check_box(self):
+        if not (self.x1 < self.x2 <= self.source_width and self.y1 < self.y2 <= self.source_height):
+            raise ValueError("crop must be a non-empty box inside the source frame")
+        return self
+
+
 class EvidencePacket(StrictModel):
     schema_version: Literal["1.0"] = "1.0"
     case_id: str = Field(min_length=1)
@@ -24,6 +41,7 @@ class EvidencePacket(StrictModel):
     start_sec: float = Field(ge=0)
     end_sec: float = Field(gt=0)
     frames: list[Frame] = Field(min_length=2, max_length=64)
+    crop: Crop | None = None
     # IDs alone are not visual grounding. Attribution is reserved for a future adapter.
     task: Literal["litter_event_review"] = "litter_event_review"
 
