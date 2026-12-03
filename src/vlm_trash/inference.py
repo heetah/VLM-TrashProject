@@ -37,26 +37,65 @@ def build_content(packet, packet_path: Path) -> list[dict]:
     return content
 
 
-def run(
-    packet_path: Path,
-    output: Path,
-    model_key: str,
-    max_new_tokens: int,
-    max_pixels: int,
-    cache_dir: str | None = None,
-):
-    if output.exists():
-        raise FileExistsError(output)
+PACKAGES = (
+    "torch",
+    "torchvision",
+    "transformers",
+    "accelerate",
+    "pydantic",
+    "Pillow",
+    "huggingface-hub",
+)
+
+
+def check_budget(max_new_tokens: int, max_pixels: int):
     if not 1 <= max_new_tokens <= 2048 or not 32 * 32 <= max_pixels <= 1024 * 1024:
         raise ValueError("generation or pixel budget out of bounds")
-    packet = load_packet(packet_path, verify_media=True)
+
+
+PATCH_EMBED_IMPL = "linear_equivalent_of_non_overlapping_conv3d"
+
+
+def linear_patch_embed(conv):
+    """Replace a non-overlapping Conv3d (kernel == stride, no padding) by its matmul.
+
+    Torch 2.9.1 + cuDNN 9.10 on sm_120 runs Qwen3-VL's bf16 Conv3d patch embedding in
+    about a minute per 15k patches; the identical linear map takes milliseconds. Weights and
+    flatten order (channels, time, height, width) are unchanged; only bf16 rounding differs.
+    """
+    import torch
+
+    if (
+        conv.kernel_size != conv.stride
+        or any(conv.padding)
+        or any(d != 1 for d in conv.dilation)
+        or conv.groups != 1
+    ):
+        raise ValueError("patch embedding is not a non-overlapping convolution")
+
+    class LinearPatchEmbed(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(
+                conv.weight.detach().reshape(conv.out_channels, -1), requires_grad=False
+            )
+            self.bias = conv.bias
+            self.out_shape = (conv.out_channels, 1, 1, 1)
+
+        def forward(self, x):
+            flat = torch.nn.functional.linear(x.reshape(x.shape[0], -1), self.weight, self.bias)
+            return flat.view(x.shape[0], *self.out_shape)
+
+    return LinearPatchEmbed()
+
+
+def load_model(model_key: str, cache_dir: str | None = None):
+    """Load the pinned processor and model once; callers may review many packets."""
     import torch
     from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable; run doctor before inference")
-    torch.cuda.synchronize()
-    torch.cuda.reset_peak_memory_stats()
     identity = MODELS[model_key]
     common = {**identity, "cache_dir": cache_dir, "local_files_only": True}
     # from_pretrained names its repo argument pretrained_model_name_or_path.
@@ -69,6 +108,22 @@ def run(
         device_map={"": 0},
         attn_implementation="sdpa",
     ).eval()
+    embed = model.model.visual.patch_embed
+    embed.proj = linear_patch_embed(embed.proj)
+    return processor, model, identity, time.perf_counter() - started
+
+
+def review_packet(
+    processor, model, packet_path: Path, max_new_tokens: int, max_pixels: int
+) -> dict:
+    """Generate one review. Malformed output is recorded as invalid, never repaired."""
+    import torch
+
+    check_budget(max_new_tokens, max_pixels)
+    packet = load_packet(packet_path, verify_media=True)
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
+    started = time.perf_counter()
     messages = [{"role": "user", "content": build_content(packet, packet_path)}]
     inputs = processor.apply_chat_template(
         messages,
@@ -91,29 +146,12 @@ def run(
         status, error = "valid", None
     except ValueError as exc:
         review, status, error = None, "invalid_output", str(exc)
-    source_root = Path(__file__).resolve().parents[2]
-    revision = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=source_root, capture_output=True, text=True
-    )
-    dirty = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=source_root, capture_output=True, text=True
-    )
-    result = {
-        "schema_version": "1.0",
-        "case_id": packet.case_id,
-        "completed_at": datetime.now(UTC).isoformat(),
-        "runner_sha256": sha256(Path(__file__)),
+    return {
+        "packet": packet,
         "status": status,
         "review": review,
         "validation_error": error,
         "raw_output": raw,
-        "model": identity,
-        "prompt": PROMPT,
-        "prompt_sha256": hashlib.sha256(PROMPT.encode()).hexdigest(),
-        "packet_sha256": sha256(packet_path),
-        "packet": packet.model_dump(),
-        "git_commit": revision.stdout.strip() if revision.returncode == 0 else None,
-        "git_dirty": bool(dirty.stdout) if dirty.returncode == 0 else None,
         "config": {
             "max_new_tokens": max_new_tokens,
             "max_pixels_per_image": max_pixels,
@@ -121,29 +159,80 @@ def run(
             "dtype": "bfloat16",
             "attention": "sdpa",
             "input_mode": "chronological_multi_image",
+            "patch_embed": PATCH_EMBED_IMPL,
         },
         "runtime": {
             "input_tokens": input_tokens,
             "generated_tokens": int(outputs.shape[-1]) - input_tokens,
             "image_grid_thw": inputs["image_grid_thw"].tolist(),
             "generation_seconds": generation_seconds,
-            "load_preprocess_generate_seconds": time.perf_counter() - started,
+            "preprocess_generate_seconds": time.perf_counter() - started,
             "peak_allocated_bytes": torch.cuda.max_memory_allocated(),
-            "gpu": torch.cuda.get_device_name(),
-            "cuda": torch.version.cuda,
-            "packages": {
-                p: importlib.metadata.version(p)
-                for p in (
-                    "torch",
-                    "torchvision",
-                    "transformers",
-                    "accelerate",
-                    "pydantic",
-                    "Pillow",
-                    "huggingface-hub",
-                )
-            },
         },
+    }
+
+
+def environment() -> dict:
+    import torch
+
+    return {
+        "gpu": torch.cuda.get_device_name(),
+        "cuda": torch.version.cuda,
+        "packages": {p: importlib.metadata.version(p) for p in PACKAGES},
+    }
+
+
+def git_state() -> dict:
+    source_root = Path(__file__).resolve().parents[2]
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=source_root, capture_output=True, text=True
+    )
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=source_root, capture_output=True, text=True
+    )
+    return {
+        "git_commit": revision.stdout.strip() if revision.returncode == 0 else None,
+        "git_dirty": bool(dirty.stdout) if dirty.returncode == 0 else None,
+    }
+
+
+def run(
+    packet_path: Path,
+    output: Path,
+    model_key: str,
+    max_new_tokens: int,
+    max_pixels: int,
+    cache_dir: str | None = None,
+):
+    if output.exists():
+        raise FileExistsError(output)
+    check_budget(max_new_tokens, max_pixels)
+    load_packet(packet_path, verify_media=True)
+    processor, model, identity, load_seconds = load_model(model_key, cache_dir)
+    reviewed = review_packet(processor, model, packet_path, max_new_tokens, max_pixels)
+    packet = reviewed.pop("packet")
+    runtime = reviewed["runtime"]
+    runtime["load_preprocess_generate_seconds"] = (
+        load_seconds + runtime["preprocess_generate_seconds"]
+    )
+    runtime.update(environment())
+    result = {
+        "schema_version": "1.0",
+        "case_id": packet.case_id,
+        "completed_at": datetime.now(UTC).isoformat(),
+        "runner_sha256": sha256(Path(__file__)),
+        "status": reviewed["status"],
+        "review": reviewed["review"],
+        "validation_error": reviewed["validation_error"],
+        "raw_output": reviewed["raw_output"],
+        "model": identity,
+        "prompt": PROMPT,
+        "prompt_sha256": hashlib.sha256(PROMPT.encode()).hexdigest(),
+        "packet_sha256": sha256(packet_path),
+        "packet": packet.model_dump(),
+        **git_state(),
+        "config": reviewed["config"],
+        "runtime": runtime,
         "review_required": True,
     }
     write_json(output, result)

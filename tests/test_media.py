@@ -57,3 +57,14 @@ def test_variable_frame_intervals_preserve_actual_pts(tmp_path):
     packet = prepare(video, tmp_path / "vfr", "synthetic-vfr", 0.0, 1.8, 4)
     # Targets 0, .45, .90, 1.35 map to existing frames; missed targets don't duplicate frames.
     assert [f.timestamp_sec for f in packet.frames] == pytest.approx([0.0, 0.7, 1.4])
+
+
+def test_crop_is_recorded_and_applied(tmp_path):
+    video = tmp_path / "source.mp4"
+    make_video(video)
+    packet = prepare(video, tmp_path / "roi", "synthetic", 0.0, 1.0, 2, crop=(8, 16, 40, 48))
+    assert packet.crop.x2 == 40 and packet.crop.source_width == 64
+    with Image.open(tmp_path / "roi" / packet.frames[0].path) as image:
+        assert image.size == (32, 32)
+    with pytest.raises(ValueError, match="inside the source frame"):
+        prepare(video, tmp_path / "bad", "synthetic", 0.0, 1.0, 2, crop=(0, 0, 65, 10))
