@@ -46,6 +46,7 @@ runner 的 git init 亦透過 `GIT_DEFAULT_HASH=sha256` 對齊，避免 SHA-1／
   詳見 [GPU smoke](GPU_SMOKE.md)。
 - 2026-12-03 已在 58 支人工複核正例上評估 4B baseline，詳見
   [Reviewed-58 評估](EVAL_REVIEWED58.md)。人工複核負例、precision 與 locked test 仍未建立。
+- 8B 權重（4 分檔 SHA-256、750 張量索引）已驗證並完成同條件評估；見 SETUP 與評估文件。
 - analysis/sidecar 自動匯入、native video、人物車輛定位／歸因與 production 串接未實作。
 - 人工標註品質、camera/video holdout 與 baseline dirty working tree 的重現性待建立。
 

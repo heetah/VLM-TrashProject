@@ -103,6 +103,18 @@ OOM 時降低影格數或 pixel budget，並記錄為不同實驗，不悄悄切
 4B 固定版本的 12 個檔案已下載完成，兩個權重分檔 SHA-256 與 713 個張量索引驗證通過。
 下載報告保存在本機 `outputs/qwen4b-download-verification.json`，不提交到 Git。
 
+8B（`0c351dd…`）於 2026-12-03 下載：14 個檔案大小與 Hub 一致，四個權重分檔共 17.53 GB 的
+SHA-256 與 Hub LFS 值相符，索引 750 個張量；報告在本機 `outputs/qwen8b-download-verification.json`。
+系統碟空間不足時，把 Hugging Face 暫存與 Xet cache 指到 NAS，避免下載寫爆根目錄：
+
+```bash
+HF_HOME=$PWD/models/.hf-home HF_XET_CACHE=$PWD/models/.hf-home/xet \
+  vlm-trash download --model qwen3-vl-8b --cache-dir models/hub --execute
+```
+
+8B 推論峰值 allocated 約 17.6 GiB（16×262,144 px）至 21.3 GiB（16×1,048,576 px）；
+首次從 NAS 冷讀載入約 20 分鐘，page cache 熱時約 4 分鐘。
+
 ## 可重跑的合成 GPU smoke
 
 ```bash
