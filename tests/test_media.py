@@ -1,0 +1,59 @@
+from fractions import Fraction
+
+import av
+import pytest
+from PIL import Image
+
+from vlm_trash.evidence import load_packet, prepare
+from vlm_trash.inference import build_content
+
+
+def make_video(path, timestamps=None):
+    with av.open(str(path), "w") as container:
+        stream = container.add_stream("mpeg4", rate=10)
+        stream.width = stream.height = 64
+        stream.pix_fmt = "yuv420p"
+        for i, pts in enumerate(timestamps if timestamps is not None else range(20)):
+            frame = av.VideoFrame.from_image(Image.new("RGB", (64, 64), (i * 10, 0, 0)))
+            frame.pts = pts
+            frame.time_base = Fraction(1, 10)
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+
+
+def test_real_decode_hashes_and_prompt_order(tmp_path):
+    video = tmp_path / "source.mp4"
+    make_video(video)
+    folder = tmp_path / "evidence"
+    packet = prepare(video, folder, "synthetic", 0.2, 1.6, 4)
+    assert len(packet.frames) == 4
+    manifest = folder / "packet.json"
+    assert load_packet(manifest, verify_media=True) == packet
+    content = build_content(packet, manifest)
+    assert sum(item["type"] == "image" for item in content) == 4
+    assert "f000" in content[1]["text"]
+    with pytest.raises(FileExistsError):
+        prepare(video, folder, "synthetic", 0.2, 1.6, 4)
+    (folder / packet.frames[0].path).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        load_packet(manifest, verify_media=True)
+
+
+def test_empty_interval_and_bad_budget(tmp_path):
+    video = tmp_path / "source.mp4"
+    make_video(video)
+    with pytest.raises(ValueError, match="fewer than two"):
+        prepare(video, tmp_path / "missing", "synthetic", 10.0, 11.0, 4)
+    assert not (tmp_path / "missing").exists()
+    with pytest.raises(ValueError, match="frames must"):
+        prepare(video, tmp_path / "bad", "synthetic", 0.0, 1.0, 200)
+
+
+def test_variable_frame_intervals_preserve_actual_pts(tmp_path):
+    video = tmp_path / "vfr.mp4"
+    make_video(video, [0, 1, 2, 7, 8, 14, 18])
+    packet = prepare(video, tmp_path / "vfr", "synthetic-vfr", 0.0, 1.8, 4)
+    # Targets 0, .45, .90, 1.35 map to existing frames; missed targets don't duplicate frames.
+    assert [f.timestamp_sec for f in packet.frames] == pytest.approx([0.0, 0.7, 1.4])

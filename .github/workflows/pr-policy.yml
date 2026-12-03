@@ -1,0 +1,25 @@
+name: Trusted PR policy
+on:
+  pull_request_target:
+    branches: [main, develop/Phase-01]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+env:
+  GIT_DEFAULT_HASH: sha256
+jobs:
+  branch-policy:
+    name: branch-policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # Only trusted BASE code is checked out. No PR head, dependencies, caches or secrets.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+      - name: Verify trusted base commit
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.base.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - run: python scripts/check_pr_policy.py
