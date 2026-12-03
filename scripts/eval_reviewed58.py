@@ -5,9 +5,14 @@ directory. Every window stays in the denominator: preparation errors, CUDA failu
 invalid model output are scored as such, never dropped. --prepare-only is CPU-only.
 
 Runs are CONDITION@MAX_PIXELS. Conditions:
-  full_clip    whole source clip, uniform PTS sampling, no annotated timing (positive)
-  pre_release  clip start to (annotated release start - margin): derived negative,
-               not independently reviewed for absence of other events
+  full_clip       whole source clip, uniform PTS sampling, no annotated timing (positive)
+  pre_release     clip start to (annotated release start - margin): derived negative,
+                  not independently reviewed for absence of other events
+  event_full      annotated release +/- 2 s, full frame (oracle timing, positive)
+  event_roi       same window, original-pixel crop around annotated thrower and litter
+                  (oracle timing and location, positive)
+  pre_event_full  same-length window ending before release start (derived negative)
+  pre_event_roi   same window and crop as event_roi (derived negative)
 """
 
 import argparse
@@ -21,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from vlm_trash.evaluation import (
+    CONDITIONS,
     PRE_RELEASE_MARGIN_SEC,
     PRE_RELEASE_MIN_SEC,
     decoded_pts,
@@ -52,7 +58,7 @@ def parse_runs(text: str) -> list[tuple[str, int]]:
     runs = []
     for spec in text.split(","):
         condition, _, pixels = spec.partition("@")
-        if condition not in ("full_clip", "pre_release") or not pixels.isdigit():
+        if condition not in CONDITIONS or not pixels.isdigit():
             raise ValueError(f"bad run spec: {spec}")
         runs.append((condition, int(pixels)))
     return runs
@@ -147,6 +153,7 @@ def main():
                     window["start_sec"],
                     window["end_sec"],
                     args.frames,
+                    crop=window.get("crop"),
                 )
             except Exception as exc:  # noqa: BLE001
                 entry["error"] = repr(exc)
@@ -192,7 +199,7 @@ def main():
         for w in (w for w in windows if w["condition"] == condition):
             case = w["case"]
             item = {k: case[k] for k in CASE_FIELDS}
-            label = "positive" if condition == "full_clip" else "derived_negative"
+            label = CONDITIONS[condition]
             item.update({"run": run, "condition": condition, "label": label})
             record = {"run": run, "case_id": case["case_id"], "status": "error"}
             if "error" not in w:
@@ -232,7 +239,14 @@ def main():
                     }
                 )
             record["window"] = {
-                k: w.get(k) for k in ("start_sec", "end_sec", "uses_annotated_timing")
+                k: w.get(k)
+                for k in (
+                    "start_sec",
+                    "end_sec",
+                    "uses_annotated_timing",
+                    "uses_annotated_location",
+                    "crop",
+                )
             }
             write_json(root / "results" / run / f"case_{case['case_id']}.json", record)
             items.append(item)

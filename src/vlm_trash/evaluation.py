@@ -12,6 +12,18 @@ from pathlib import Path
 PRE_RELEASE_MARGIN_SEC = 0.5
 PRE_RELEASE_MIN_SEC = 1.0
 TEMPORAL_TOLERANCE_SEC = 1.0
+EVENT_HALF_WINDOW_SEC = 2.0
+ROI_PAD_FRACTION = 0.5
+ROI_MIN_SIDE_PX = 640
+
+CONDITIONS = {
+    "full_clip": "positive",
+    "pre_release": "derived_negative",
+    "event_full": "positive",
+    "event_roi": "positive",
+    "pre_event_full": "derived_negative",
+    "pre_event_roi": "derived_negative",
+}
 
 
 def load_cases(path: Path) -> list[dict]:
@@ -29,6 +41,9 @@ def load_cases(path: Path) -> list[dict]:
         if any(not 0 <= f < total for f in frames) or frames[0] > frames[1]:
             raise ValueError(f"case {row['case_id']} release frames outside the video")
         bbox = event.get("litter_bbox") or {}
+        actors = {a["actor_id"]: a for a in row["actor_annotations"]}
+        # The person releases the object when annotated; otherwise the vehicle is the thrower.
+        thrower = actors.get(event["person_id"]) or actors.get(event["vehicle_id"])
         cases.append(
             {
                 "case_id": str(row["case_id"]),
@@ -41,11 +56,73 @@ def load_cases(path: Path) -> list[dict]:
                 "litter_diagonal_px": bbox.get("diagonal"),
                 "has_person_actor": event["person_id"] is not None,
                 "has_vehicle_actor": event["vehicle_id"] is not None,
+                "thrower_box": box_of(thrower["bbox"]) if thrower else None,
+                "litter_box": box_of(bbox) if bbox else None,
+                "release_xy": (event.get("release_x"), event.get("release_y")),
             }
         )
     if len({c["case_id"] for c in cases}) != len(cases):
         raise ValueError("duplicate case IDs")
     return cases
+
+
+def box_of(b: dict) -> tuple[float, float, float, float]:
+    return (b["x1"], b["y1"], b["x2"], b["y2"])
+
+
+def roi_box(case: dict) -> tuple[int, int, int, int] | None:
+    """Thrower box united with the litter box (or release point), padded, at least
+    ROI_MIN_SIDE_PX per side, clamped to the frame. Uses annotations: oracle location."""
+    boxes = [b for b in (case["thrower_box"], case["litter_box"]) if b]
+    x, y = case["release_xy"]
+    if x is not None and y is not None:
+        boxes.append((x, y, x, y))
+    if not boxes:
+        return None
+    x1, y1 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x2, y2 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    pad = ROI_PAD_FRACTION * max(x2 - x1, y2 - y1)
+    x1, y1, x2, y2 = x1 - pad, y1 - pad, x2 + pad, y2 + pad
+    W, H = case["width"], case["height"]
+
+    def grow(lo, hi, limit):
+        side = min(max(hi - lo, ROI_MIN_SIDE_PX), limit)
+        centre = (lo + hi) / 2
+        lo = min(max(centre - side / 2, 0), limit - side)
+        return int(round(lo)), int(round(lo + side))
+
+    x1, x2 = grow(x1, x2, W)
+    y1, y2 = grow(y1, y2, H)
+    return x1, y1, x2, y2
+
+
+def plan_event_windows(case: dict, plan: dict, clip_end: float) -> list[dict]:
+    """Oracle-timed windows: release ±EVENT_HALF_WINDOW_SEC and a same-length window ending
+    PRE_RELEASE_MARGIN_SEC before the release starts. Full frame and ROI variants share times."""
+    point, start = plan["release_point_sec"], plan["release_start_sec"]
+    event = (max(0.0, point - EVENT_HALF_WINDOW_SEC), min(clip_end, point + EVENT_HALF_WINDOW_SEC))
+    pre_end = start - PRE_RELEASE_MARGIN_SEC
+    pre = (pre_end - 2 * EVENT_HALF_WINDOW_SEC, pre_end)
+    crop = roi_box(case)
+    windows = []
+    for name, (lo, hi), label in (("event", event, "positive"), ("pre_event", pre, None)):
+        if lo < 0:
+            continue
+        for variant, box in (("full", None), ("roi", crop)):
+            if variant == "roi" and box is None:
+                continue
+            windows.append(
+                {
+                    "condition": f"{name}_{variant}",
+                    "label": label or "derived_negative",
+                    "uses_annotated_timing": True,
+                    "uses_annotated_location": variant == "roi",
+                    "start_sec": lo,
+                    "end_sec": hi,
+                    "crop": box,
+                }
+            )
+    return windows
 
 
 def decoded_pts(video: Path) -> list[float]:
@@ -85,6 +162,7 @@ def plan_windows(case: dict, pts: list[float]) -> dict:
             "condition": "full_clip",
             "label": "positive",
             "uses_annotated_timing": False,
+            "uses_annotated_location": False,
             "start_sec": 0.0,
             "end_sec": end,
         }
@@ -96,10 +174,14 @@ def plan_windows(case: dict, pts: list[float]) -> dict:
                 "condition": "pre_release",
                 "label": "derived_negative",
                 "uses_annotated_timing": True,
+                "uses_annotated_location": False,
                 "start_sec": 0.0,
                 "end_sec": pre_end,
             }
         )
+    windows += plan_event_windows(
+        case, {"release_point_sec": release_point, "release_start_sec": release_start}, end
+    )
     return {
         "release_start_sec": release_start,
         "release_point_sec": release_point,

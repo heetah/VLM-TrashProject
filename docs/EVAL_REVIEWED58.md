@@ -21,8 +21,42 @@
 - **車牌臆測**：prompt 明確禁止，模型仍在 10/58（低解析）與 22/58（高解析）案填入車牌，
   同一車在不同 run 給出不同號碼。契約已全部拒絕；這是不可直接串接 production 的安全證據。
 
-此 baseline 未達可用水準。下一步應先改善輸入（ROI／原像素 crop、事件中心取樣）與輸出約束，
-而不是換更大的模型後重跑同一設定。
+此 baseline 未達可用水準。實驗 2 顯示即使給定正確時間與 ROI，嚴格 recall 仍只有 10–12%，
+主要瓶頸在模型判斷偏誤與輸出契約遵守，而不是取樣或解析度。
+
+## 實驗 2：事件中心取樣與原像素 ROI（oracle 上限）
+
+本機輸出 `outputs/eval-reviewed58-event-roi-20261203/`。目的：檢查實驗 1 的漏判是否來自
+「取樣不夠密」或「物件太小」。prompt、模型、16 幀與每幀 1,048,576 px 全部不變，一次只改一項。
+
+- `event_full`：標註離手點 ±2 秒，全畫面。**使用標註時間**。
+- `event_roi`：同一時間窗，裁切「丟出者 bbox ∪ litter bbox ∪ 離手點」外擴 50%、至少 640 px
+  的原像素區域，整窗固定。**使用標註時間與位置**，等同「完美候選產生器」的上限。
+  ROI 中位寬 1,111 px；與全畫面相比，litter 的線性解析度約只提高 2 倍。
+- `pre_event_*`：離手起點前 0.5 秒結束的同長度 4 秒窗，同一 crop（30 案有足夠前段）。
+
+| run | 嚴格 recall／誤報 | 寬鬆 present | present 引用在離手 ±1 秒 |
+|---|---|---|---|
+| event_full | 6/58 = 10.3%（4.8–20.8%） | 10/58 | 5/6 |
+| event_roi | 7/58 = 12.1%（6.0–22.9%） | 14/58 | 7/7 |
+| pre_event_full | 誤報 0/30（0–11.4%） | 2/30 | — |
+| pre_event_roi | 誤報 0/30（0–11.4%） | 2/30 | — |
+
+配對比較（同案例）：
+
+- full_clip@1MP vs event_full：嚴格 present 不一致 4 vs 3，**密集取樣沒有幫助**。
+- event_full vs event_roi：寬鬆 present 不一致 2 vs 6（exact McNemar p≈0.29），ROI 只有微弱跡象。
+- 三個正例條件中曾被嚴格判為 present 的案例共 12 個，但每個條件只有 6–7 個，且彼此重疊少，
+  表示命中不穩定，像是在強烈 absent 偏誤周圍的雜訊。
+- 有 present 時，引用影格的時間位置變準（5/6、7/7 在離手 ±1 秒內）。
+- 車牌臆測更多：event_roi 32/58、event_full 25/58。
+- 寬鬆 present 的負例：case 143 兩次皆因告示牌文字；case 145 描述離手前已有人放置物品，
+  可能是未標註的較早動作，需要人工確認，不應直接算誤報或正確。
+
+**判讀**：就算給定正確時間與位置，4B baseline 的嚴格 recall 仍在 10–12%。
+主要瓶頸不是取樣密度或解析度，而是模型的 absent 偏誤與不遵守輸出契約
+（85–90% 的回答是未引用影格的 absent）。下一步應先處理 prompt／輸出約束，或比較更大的模型；
+在那之前不建議再投入 ROI 調參。
 
 ## 方法
 
@@ -63,7 +97,8 @@
 - 只有正例與衍生負例，**不能**計算 production 意義的 precision；需要人工複核的背景負例。
 - 這 58 案曾用於既有系統開發，不是 locked test；尚無攝影機分組切分。
 - 單一人工複核者的歷史標註；本次未重新盲標。
-- 只測 4B、單一 prompt、16 幀均勻取樣與兩種像素預算；8B、ROI、事件中心取樣未測。
+- 只測 4B 與單一 prompt；8B、prompt／輸出約束調整、native video 未測。
+- ROI 與事件中心窗使用人工標註的位置與時間，是上限而非可部署條件。
 - `git_dirty=true`：評估時程式碼尚未提交；runner 與 inference hash 保存在每筆結果。
 
 ## 重跑
@@ -72,6 +107,11 @@
 source .venv-gpu/bin/activate
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/eval_reviewed58.py \
   --output outputs/eval-reviewed58-<new-run>
+
+# 實驗 2：事件中心窗與 ROI
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/eval_reviewed58.py \
+  --output outputs/eval-reviewed58-<new-run> \
+  --runs event_full@1048576,event_roi@1048576,pre_event_full@1048576,pre_event_roi@1048576
 ```
 
 輸出：`plan.json`（PTS 與視窗）、`packets/`、`results/<run>/case_*.json`（raw output、
