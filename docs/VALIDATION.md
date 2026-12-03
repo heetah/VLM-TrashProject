@@ -19,6 +19,7 @@
   此 probe 使用 `/tmp` 的拋棄式環境，唯讀沿用原環境 Torch；沒有修改原 `rtdetr`。
   這不等於 SETUP.md 的候選 Torch 2.9.1 組合或完整 VLM 已驗證。
 - 主機 GPU inventory：RTX 5090，32,607 MiB 總顯存；可用量會隨其他工作改變。
+- GPU smoke feature 新增 CPU-only 證據包流程測試，目前共 34 個 pytest 測試通過。
 
 ## 遠端執行情況
 
@@ -41,8 +42,8 @@ runner 的 git init 亦透過 `GIT_DEFAULT_HASH=sha256` 對齊，避免 SHA-1／
 
 ## 尚未完成的驗證
 
-- 未下載模型權重；沒有宣稱 GPU 推論、模型正確率、延遲或記憶體預算已驗證。
-- `infer` 已依官方 Transformers API 建立，尚須完整 GPU smoke。
+- 4B 權重下載、兩分檔 SHA-256、713 個張量索引與完整 GPU 合成 smoke 已驗證，
+  詳見 [GPU smoke](GPU_SMOKE.md)。真實資料的模型正確率、正式延遲與記憶體預算仍未驗證。
 - analysis/sidecar 自動匯入、native video、人物車輛定位／歸因與 production 串接未實作。
 - 人工標註品質、camera/video holdout 與 baseline dirty working tree 的重現性待建立。
 
@@ -52,5 +53,5 @@ runner 的 git init 亦透過 `GIT_DEFAULT_HASH=sha256` 對齊，避免 SHA-1／
 - 本地套件測試不會執行大模型。有效 JSON／合法引用不代表事件判斷正確。
 - CUDA OOM／模型載入錯誤目前由 CLI traceback 與非零 exit 表示，尚未有批次失敗台帳；
   批次 runner 實作前，請保存 stderr，不能把失敗案例排除於評估分母。
-- GPU 套件只固定候選直接版本，尚未產生完整環境 lockfile。
+- GPU 套件版本快照已提供；尚非跨平台或包含完整 wheel hash 的 lockfile。
 - 原始影片與輸出含個案證據，放在 Git ignored 的本機目錄。
