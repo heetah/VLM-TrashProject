@@ -22,11 +22,12 @@
 
 ## 遠端執行情況
 
-GitHub 外掛已連線且可讀取 repository，但 create-tree 與 create-branch 均回覆
-`403 Resource not accessible by integration`。因此尚未 push、建立 PR 或套用分支保護。
-已安裝經官方 checksum 驗證的 GitHub CLI，等待具權限的本機登入；不保存任何 token。
-已另外用 GitHub branches API 確認 main 與 develop/Phase-01 的 protected 都是 false，
-兩者仍指向初始 commit `a90bde82dd788f3e0df595dc8a2ecd2bf3305d836795fe74cfda0fce3af97520`。
+2026-12-03：已改用登入的 GitHub CLI，成功推送功能分支並建立
+[foundation PR #1](https://github.com/heetah/VLM-TrashProject/pull/1)。
+main 與 develop/Phase-01 均已透過 administration API 套用並讀回 bootstrap 保護：
+要求 PR、quality / bootstrap-policy、分支 up-to-date、conversation resolution，
+包含管理員，禁止 force push 與刪除。遠端 CI／合併與最終 enforced 階段以 PR 紀錄為準。
+完成導入後可執行 `python scripts/configure_github.py --stage enforced --verify` 讀回驗證。
 
 ## 尚未完成的驗證
 
@@ -34,7 +35,7 @@ GitHub 外掛已連線且可讀取 repository，但 create-tree 與 create-branc
 - `infer` 已依官方 Transformers API 建立，尚須完整 GPU smoke。
 - analysis/sidecar 自動匯入、native video、人物車輛定位／歸因與 production 串接未實作。
 - 人工標註品質、camera/video holdout 與 baseline dirty working tree 的重現性待建立。
-- GitHub 分支保護需要 administration API 實際套用與讀回；管理腳本 dry-run 不等於啟用。
+- bootstrap 保護已實際套用；最終 branch-policy 仍需依 GOVERNANCE.md 的首次導入順序啟用。
 - main 的可信來源政策必須透過 develop → main PR 導入，不能直接推送。
 
 ## 已知限制
