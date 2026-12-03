@@ -31,6 +31,8 @@
 - `python scripts/configure_github.py --stage enforced --verify` 已對兩分支驗證成功。
 - 可信來源政策取自受保護 base；main 只允許同 repository 的 develop/Phase-01 PR。
 - 最後設定紀錄另由 chores topic PR 驗證可信 branch-policy，不直接提交整合分支。
+- Actions event policy 僅允許 `.github/workflows/pr-policy.yml` 使用 pull_request_target，
+  處理 GitHub 公開 repo 的預設事件封鎖；管理腳本一併檢查該政策。
 
 本 repository 使用 SHA-256 Git object format（64 字元 commit ID）。固定的 checkout v4
 無法將該 ID 當 commit 抓取，已改成明確 ref，再核對 checkout HEAD 與事件 commit ID。

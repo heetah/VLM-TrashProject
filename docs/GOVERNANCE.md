@@ -76,3 +76,9 @@ foundation 已經 PR #1 → develop、PR #2 → main。兩分支均已升級 enf
 管理 API 讀回驗證成功。往後直接使用日常 topic → develop → main PR 流程，
 無須重做 bootstrap 或降低保護。Git 更新採 fast-forward only、fetch 自動 prune，
 預設 push 只推目前同名分支。
+
+GitHub 自 2026-12-02 對受影響公開 repo 預設封鎖 pull_request_target。
+已設定 active Actions event policy，只對 `.github/workflows/pr-policy.yml` 允許此事件；
+沒有放行其他 workflow。管理腳本 enforced apply／verify 會建立或讀回驗證此限定政策，
+若同名政策內容不同則拒絕覆寫，要求先檢查。
+參考：[官方事件政策說明](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)。
